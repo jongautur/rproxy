@@ -31,6 +31,7 @@ import { LocalDnsTab } from "./local-dns-tab";
 import { CloudflareTab } from "./cloudflare-tab";
 import { McpTab } from "./mcp-tab";
 import { TotpCard } from "./totp-card";
+import { PasskeysCard } from "./passkeys-card";
 
 interface AppUser {
   id: string;
@@ -518,7 +519,7 @@ export function SettingsClient({ currentUserId }: { currentUserId: string }) {
         </TabsContent>
 
         {/* Security tab */}
-        <TabsContent value="security">
+        <TabsContent value="security" className="space-y-6">
           <Card>
             <CardHeader className="pb-3 pt-4 px-5">
               <CardTitle className="text-base flex items-center gap-2">
@@ -555,6 +556,7 @@ export function SettingsClient({ currentUserId }: { currentUserId: string }) {
           </Card>
 
           <TotpCard totpEnabled={totpEnabled} onToggle={() => setTotpEnabled((v) => !v)} />
+          <PasskeysCard />
         </TabsContent>
 
         {/* Data tab */}

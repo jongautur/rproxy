@@ -1,12 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { verifyAccessToken, verifyRefreshToken, signAccessToken } from "@/lib/jwt";
 import { ACCESS_TOKEN_COOKIE, REFRESH_TOKEN_COOKIE } from "@/lib/cookies";
+import { shouldSetSecureAuthCookies } from "@/lib/auth-origin";
 import type { JwtPayload } from "@/types/auth";
 
 // Exact matches only — none of these have legitimate sub-routes, and
 // startsWith() previously let e.g. "/api/auth/login-anything" slip through
 // as if it were the real "/api/auth/login" endpoint.
-const PUBLIC_PATHS = new Set(["/login", "/api/auth/login", "/api/auth/refresh", "/api/auth/mfa", "/api/health"]);
+const PUBLIC_PATHS = new Set(["/login", "/api/auth/login", "/api/auth/passkey", "/api/auth/refresh", "/api/auth/mfa", "/api/health"]);
 const CHANGE_PASSWORD_PATH = "/change-password";
 const MFA_PATH = "/mfa";
 
@@ -76,12 +77,10 @@ function hasValidOrigin(req: NextRequest): boolean {
   }
 }
 
-const IS_HTTPS = process.env.NEXTAUTH_URL?.startsWith("https://") ?? false;
-
-function setAccessCookie(res: NextResponse, token: string): void {
+function setAccessCookie(req: NextRequest, res: NextResponse, token: string): void {
   res.cookies.set(ACCESS_TOKEN_COOKIE, token, {
     httpOnly: true,
-    secure: IS_HTTPS,
+    secure: shouldSetSecureAuthCookies(req.headers.get("host")),
     sameSite: "lax",
     path: "/",
     maxAge: 60 * 15,
@@ -161,7 +160,7 @@ export async function middleware(req: NextRequest) {
         return NextResponse.json({ success: false, error: "MFA required" }, { status: 401 });
       }
       const res = NextResponse.next();
-      setAccessCookie(res, refreshed.newToken);
+      setAccessCookie(req, res, refreshed.newToken);
       return res;
     }
     if (apiPayload.mfaPending) {
@@ -196,7 +195,7 @@ export async function middleware(req: NextRequest) {
   // MFA pending — only allow /mfa
   if (payload.mfaPending && !pathname.startsWith(MFA_PATH)) {
     const res = NextResponse.redirect(new URL(MFA_PATH, req.url));
-    if (freshToken) setAccessCookie(res, freshToken);
+    if (freshToken) setAccessCookie(req, res, freshToken);
     return res;
   }
   if (!payload.mfaPending && pathname.startsWith(MFA_PATH)) {
@@ -206,12 +205,12 @@ export async function middleware(req: NextRequest) {
   // Force first-run password change
   if (payload.mustChangePassword && !pathname.startsWith(CHANGE_PASSWORD_PATH)) {
     const res = NextResponse.redirect(new URL(CHANGE_PASSWORD_PATH, req.url));
-    if (freshToken) setAccessCookie(res, freshToken);
+    if (freshToken) setAccessCookie(req, res, freshToken);
     return res;
   }
 
   const res = NextResponse.next();
-  if (freshToken) setAccessCookie(res, freshToken);
+  if (freshToken) setAccessCookie(req, res, freshToken);
   return res;
 }
 

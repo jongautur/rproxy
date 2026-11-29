@@ -54,3 +54,11 @@ Entries are kept for **180 days**, pruned automatically as part of the same dail
 ---
 
 *A note on the MFA backup-code finding above: this was verified directly against `totp.service.ts` while writing this documentation (the login-time `verifyMfaCode` path calls the same check-only function used for the enrollment confirmation, with no removal step afterward) — it's a real gap between advertised and actual behavior, not a guess, and is worth a proper code fix rather than just a documentation callout if reused/leaked backup codes are a concern for your deployment.*
+
+## Passkeys
+
+Open **Settings → Security**, name the passkey, and enter your current password to enroll it. Choose Apple Passwords, 1Password, or another WebAuthn provider when prompted. The same card lists and removes registered passkeys.
+
+On the login page, compatible browsers offer passkeys in the username field. **Sign in with a passkey** opens the credential picker. A passkey sign-in requires device verification. Password sign-in still uses TOTP if enabled.
+
+Passkeys require one stable HTTPS dashboard origin. Set `PASSKEY_ORIGIN` to the dashboard's external URL in `apps/web/.env.local`, for example `https://rproxy.example.com`. If unset, rproxy uses an HTTPS `NEXTAUTH_URL`. The reverse proxy must pass the original Host header, and Redis must be available to store short-lived, single-use challenges. Use the same hostname for enrollment and sign-in.

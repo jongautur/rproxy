@@ -1,17 +1,17 @@
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
+import { shouldSetSecureAuthCookies } from "./auth-origin";
 import type { AuthTokens } from "@/types/auth";
 
 export const ACCESS_TOKEN_COOKIE = "rproxy_access";
 export const REFRESH_TOKEN_COOKIE = "rproxy_refresh";
 
-const IS_HTTPS = process.env.NEXTAUTH_URL?.startsWith("https://") ?? false;
-
 export async function setAuthCookies(tokens: AuthTokens): Promise<void> {
   const cookieStore = await cookies();
+  const secure = shouldSetSecureAuthCookies((await headers()).get("host"));
 
   cookieStore.set(ACCESS_TOKEN_COOKIE, tokens.accessToken, {
     httpOnly: true,
-    secure: IS_HTTPS,
+    secure,
     sameSite: "lax",
     path: "/",
     maxAge: 60 * 15, // 15 minutes
@@ -19,7 +19,7 @@ export async function setAuthCookies(tokens: AuthTokens): Promise<void> {
 
   cookieStore.set(REFRESH_TOKEN_COOKIE, tokens.refreshToken, {
     httpOnly: true,
-    secure: IS_HTTPS,
+    secure,
     sameSite: "lax",
     path: "/",
     maxAge: 60 * 60 * 24 * 7, // 7 days

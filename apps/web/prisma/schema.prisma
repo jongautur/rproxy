@@ -35,8 +35,24 @@ model User {
 
   auditLogs AuditLog[]
   mcpTokens McpToken[]
+  passkeys  Passkey[]
 
   @@map("users")
+}
+
+model Passkey {
+  id         String   @id
+  userId     String   @map("user_id")
+  publicKey  Bytes    @map("public_key")
+  counter    BigInt
+  name       String
+  createdAt  DateTime @default(now()) @map("created_at")
+  lastUsedAt DateTime? @map("last_used_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("passkeys")
 }
 
 // ── MCP access tokens ─────────────────────────────────────────────────────────
