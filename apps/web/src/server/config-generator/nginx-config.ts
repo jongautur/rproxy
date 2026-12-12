@@ -330,7 +330,7 @@ export function generateNginxConfig(opts: GeneratorOptions): string {
       if (!line || line.startsWith("#")) continue;
       if (line.includes("{")) depth++;
       else if (line === "}") depth--;
-      else if (depth === 0) overrides.add(line.split(/\s+/, 1)[0]);
+      else if (depth === 0) overrides.add(line.split(/\s+/, 1)[0]!);
     }
     const locationDefault = (name: string, value: string) => {
       if (!overrides.has(name)) lines.push(`        ${name} ${value};`);
