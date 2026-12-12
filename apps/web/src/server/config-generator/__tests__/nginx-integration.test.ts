@@ -122,7 +122,7 @@ describe.skipIf(!nginxAvailable)("nginx config integration", () => {
       websocket: true,
       accessLog: false,
       errorLog: false,
-      customLocations: null,
+      customLocations: "client_max_body_size 210m;\nproxy_buffering off;",
       customServer: null,
       customHeaders: JSON.stringify({ "X-Test": "1" }),
       status: "ACTIVE",

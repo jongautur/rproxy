@@ -321,18 +321,29 @@ export function generateNginxConfig(opts: GeneratorOptions): string {
     lines.push(`        proxy_set_header X-Forwarded-Host $host;`);
     lines.push(`        proxy_set_header X-Forwarded-Port $server_port;`);
     lines.push(``);
-    lines.push(`        proxy_buffering off;`);
-    lines.push(`        proxy_request_buffering off;`);
-    if (hasBackup) {
-      // A short connect timeout so a dead primary fails over in seconds
-      // rather than hanging the client for the default 60s first.
-      lines.push(`        proxy_connect_timeout 3s;`);
-      lines.push(`        proxy_next_upstream error timeout http_502 http_503;`);
-    } else {
-      lines.push(`        proxy_connect_timeout 60s;`);
+    // Nginx rejects repeated buffering and timeout settings in one location.
+    // Validation confines nested location braces to their own line boundaries.
+    const overrides = new Set<string>();
+    let depth = 0;
+    for (const raw of (proxy.customLocations ?? "").split("\n")) {
+      const line = raw.trim();
+      if (!line || line.startsWith("#")) continue;
+      if (line.includes("{")) depth++;
+      else if (line === "}") depth--;
+      else if (depth === 0) overrides.add(line.split(/\s+/, 1)[0]);
     }
-    lines.push(`        proxy_send_timeout 60s;`);
-    lines.push(`        proxy_read_timeout 60s;`);
+    const locationDefault = (name: string, value: string) => {
+      if (!overrides.has(name)) lines.push(`        ${name} ${value};`);
+    };
+    locationDefault("proxy_buffering", "off");
+    locationDefault("proxy_request_buffering", "off");
+    // Fail over quickly when a backup is available.
+    locationDefault("proxy_connect_timeout", hasBackup ? "3s" : "60s");
+    if (hasBackup) {
+      lines.push(`        proxy_next_upstream error timeout http_502 http_503;`);
+    }
+    locationDefault("proxy_send_timeout", "60s");
+    locationDefault("proxy_read_timeout", "60s");
     if (forwardScheme === "https") {
       lines.push(``);
       lines.push(`        proxy_ssl_verify off;`);

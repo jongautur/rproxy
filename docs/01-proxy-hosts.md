@@ -28,7 +28,7 @@ A Proxy Host maps a public domain to a backend service — the core feature of r
 ## Always-on behavior (no toggle)
 
 - Security response headers — `X-Frame-Options: SAMEORIGIN`, `X-Content-Type-Options: nosniff`, `X-XSS-Protection`, `Referrer-Policy`, plus HSTS when SSL is on — are added to every proxy host automatically.
-- `proxy_buffering off`, `proxy_request_buffering off`, and 60-second connect/send/read timeouts are hardcoded (override with a custom directive like `proxy_read_timeout` if a specific backend needs something different).
+- Both proxy buffering and request buffering default to off. Connect, send, and read timeouts default to 60 seconds. With a backup server, the connect timeout defaults to 3 seconds. Override these settings in Custom Location Directives, one per line.
 - `/.well-known/acme-challenge/` is always served, even without Force HTTPS, so Let's Encrypt issuance/renewal keeps working.
 - Forwarding to an `https` (or `grpcs`) backend does **not verify the backend's TLS certificate** (`proxy_ssl_verify off` / `grpc_ssl_verify off`) and forces the outbound SNI to the proxy's own domain. This exists to work around backends that reject a mismatched SNI/Host header, but it means backend TLS here is opportunistic, not authenticated — don't rely on it to detect a spoofed/MITM'd backend on an untrusted network path.
 - If **Settings → Nginx → Custom 403 Page** has content, it's automatically wired into every proxy host's config (see [Default Page & Error Pages](04-default-page-and-error-pages.md)).

@@ -205,3 +205,21 @@ describe("backup upstream", () => {
     })).toThrow(/Invalid forward host/);
   });
 });
+
+it("overrides buffering and timeouts only in the matching location", () => {
+  const proxy = makeProxy({ customLocations: `
+    proxy_buffering on;
+    proxy_request_buffering on;
+    proxy_read_timeout 90s;
+    proxy_connect_timeout 10s;
+    # proxy_send_timeout 15s;
+    location /nested/ {
+      proxy_send_timeout 20s;
+    }
+  ` });
+  const config = generateNginxConfig({ proxy, certificate: null });
+  expect(config).toContain("proxy_buffering on;");
+  expect(config).not.toMatch(/proxy_(request_)?buffering off;/);
+  expect(config).not.toMatch(/proxy_(read|connect)_timeout 60s;/);
+  expect(config).toContain("proxy_send_timeout 60s;");
+});
