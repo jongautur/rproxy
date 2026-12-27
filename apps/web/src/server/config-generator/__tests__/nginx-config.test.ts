@@ -207,7 +207,7 @@ describe("upstream keepalive", () => {
 describe("backup upstream", () => {
   it("renders a single plain server when no backup is set", () => {
     const config = generateNginxConfig({ proxy: makeProxy(), certificate: null });
-    expect(config).toContain("    server 10.0.0.5:8080;\n}");
+    expect(config).toContain("    server 10.0.0.5:8080;\n    keepalive 64;\n    keepalive_timeout 4s;\n}");
     expect(config).not.toContain("backup;");
     expect(config).toContain("proxy_connect_timeout 60s;");
   });
