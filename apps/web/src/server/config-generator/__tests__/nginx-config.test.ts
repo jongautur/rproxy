@@ -181,10 +181,33 @@ describe("static websites", () => {
   });
 });
 
+describe("upstream keepalive", () => {
+  const upstreamOf = (overrides: Partial<ProxyHost>) => {
+    const config = generateNginxConfig({ proxy: makeProxy(overrides), certificate: null, accessList: null });
+    return { config, upstream: config.slice(config.indexOf("upstream "), config.indexOf("}")) };
+  };
+
+  it("reuses connections, and drops idle ones before the backend does", () => {
+    for (const overrides of [{}, { backupHost: "10.0.0.6", backupPort: 80 }]) {
+      const { upstream } = upstreamOf(overrides);
+      expect(upstream).toContain("keepalive 64;");
+      expect(upstream).toContain("keepalive_timeout 4s;");
+      expect(upstream.lastIndexOf("server ")).toBeLessThan(upstream.indexOf("keepalive 64;"));
+    }
+  });
+
+  it("does not close the connection after ordinary requests to WebSocket hosts", () => {
+    const { config } = upstreamOf({ websocket: true });
+    expect(config).toContain('set $connection_upgrade "";');
+    expect(config).toContain("set $connection_upgrade upgrade;");
+    expect(config).not.toContain("$connection_upgrade close");
+  });
+});
+
 describe("backup upstream", () => {
   it("renders a single plain server when no backup is set", () => {
     const config = generateNginxConfig({ proxy: makeProxy(), certificate: null });
-    expect(config).toContain("    server 10.0.0.5:8080;\n}");
+    expect(config).toContain("    server 10.0.0.5:8080;\n    keepalive 64;\n    keepalive_timeout 4s;\n}");
     expect(config).not.toContain("backup;");
     expect(config).toContain("proxy_connect_timeout 60s;");
   });
