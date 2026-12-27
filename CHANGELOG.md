@@ -13,6 +13,7 @@ All notable changes to rproxy are documented here.
 - **Local DNS (Technitium)**: Settings → Local DNS can create LAN A records for proxy hosts alongside Cloudflare's public records, on create, on rename and via "Sync existing hosts". The API token is encrypted at rest and never returned by the settings or export APIs. See [docs/08-notifications-cloudflare-ddns.md](docs/08-notifications-cloudflare-ddns.md).
 
 ### Fixed
+- **nginx now reuses its connections to backends** (`keepalive` in each proxy host's `upstream`). Before, every request opened a new one, and at about 470 requests a second to one backend the server ran out of local ports and answered 502. Hosts with WebSocket support no longer send `Connection: close` with ordinary requests. Takes effect for a host the next time it is deployed. API Gateway routes are not changed.
 - Hosts with per-domain access logging turned off logged **nothing**, not even to the shared `all-access.log` (and the Logs page / traffic stats never saw them), and the default server never logged either. The generator emitted `access_log off;` next to the shared `access_log` lines, and in nginx `off` cancels every `access_log` on the same level. It now simply omits the per-domain line.
 
 ## [1.1.0] — 2026-07-16

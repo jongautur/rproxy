@@ -130,6 +130,13 @@ export function generateNginxConfig(opts: GeneratorOptions): string {
     } else {
       lines.push(`    server ${forwardHost}:${forwardPort};`);
     }
+    // Without this nginx opens a new connection for every request, and each
+    // closed one holds a local port for a minute: at about 470 requests a
+    // second to one backend the ports run out and visitors get 502.
+    // The timeout must be shorter than the backend's own (Node: 5s, Apache:
+    // 5s), or a request can be sent on a connection that is just being closed.
+    lines.push(`    keepalive 64;`);
+    lines.push(`    keepalive_timeout 4s;`);
     lines.push(`}`);
     lines.push(``);
   }
@@ -304,9 +311,10 @@ export function generateNginxConfig(opts: GeneratorOptions): string {
       // Hardcoding "Connection: upgrade" would send it on every request, even
       // plain ones with no Upgrade header -- some upstreams (e.g. mailcow's
       // nginx) reject that contradictory pair with 400 Bad Request. Only set
-      // it to "upgrade" when the client actually asked to upgrade.
+      // it to "upgrade" when the client actually asked to upgrade. Otherwise
+      // it is left out, since "close" would stop upstream keepalive.
       lines.push(`        proxy_set_header Upgrade $http_upgrade;`);
-      lines.push(`        set $connection_upgrade close;`);
+      lines.push(`        set $connection_upgrade "";`);
       lines.push(`        if ($http_upgrade) {`);
       lines.push(`            set $connection_upgrade upgrade;`);
       lines.push(`        }`);
