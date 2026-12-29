@@ -71,9 +71,67 @@ export function checkSelfLoopPorts(ports: (number | undefined)[]): string | null
   return null;
 }
 
-export function checkBackupTarget(host: string | null | undefined, port: number | null | undefined): string | null {
+// ── Load balancing ────────────────────────────────────────────────────────────
+export const LB_METHODS = ["round_robin", "least_conn", "ip_hash"] as const;
+export type LbMethod = (typeof LB_METHODS)[number];
+export const MAX_EXTRA_UPSTREAMS = 15;
+
+export const upstreamWeightSchema = z.number().int().min(1).max(100);
+export const upstreamNodeSchema = z.object({
+  host: forwardHostSchema,
+  port: portSchema,
+  weight: upstreamWeightSchema.default(1),
+});
+export type UpstreamNode = z.infer<typeof upstreamNodeSchema>;
+
+interface UpstreamFields {
+  forwardHost: string;
+  forwardPort: number;
+  backupHost?: string | null;
+  backupPort?: number | null;
+  extraUpstreams?: { host: string; port: number }[];
+  lbMethod?: string;
+}
+
+// Checked on the merged (stored + patched) host, like checkSelfLoopPorts:
+// a PATCH may change only one of the fields involved.
+export function checkUpstreamConfig(u: UpstreamFields): string | null {
+  const { backupHost: host, backupPort: port } = u;
   if ((host == null) !== (port == null)) return "Backup host and backup port must be set together";
+  // nginx refuses `backup` servers together with ip_hash.
+  if (host != null && u.lbMethod === "ip_hash") {
+    return "A backup server cannot be combined with IP hash load balancing";
+  }
+  const seen = new Set<string>();
+  const targets = [
+    { host: u.forwardHost, port: u.forwardPort },
+    ...(u.extraUpstreams ?? []),
+    ...(host != null && port != null ? [{ host, port }] : []),
+  ];
+  for (const t of targets) {
+    const key = `${t.host.toLowerCase()}:${t.port}`;
+    if (seen.has(key)) return `Upstream ${t.host}:${t.port} is listed more than once`;
+    seen.add(key);
+  }
   return null;
+}
+
+// For PATCH: the stored host with the patched fields laid over it.
+export function mergeUpstreamFields(
+  stored: Omit<UpstreamFields, "extraUpstreams"> & { extraUpstreams?: unknown },
+  patch: Partial<UpstreamFields>,
+): UpstreamFields {
+  type Scalar = Exclude<keyof UpstreamFields, "extraUpstreams">;
+  const pick = <K extends Scalar>(k: K) => (patch[k] !== undefined ? patch[k] : stored[k]);
+  const extra = patch.extraUpstreams ?? stored.extraUpstreams;
+  return {
+    forwardHost: pick("forwardHost")!,
+    forwardPort: pick("forwardPort")!,
+    backupHost: pick("backupHost"),
+    backupPort: pick("backupPort"),
+    extraUpstreams: Array.isArray(extra) ? (extra as { host: string; port: number }[]) : [],
+    lbMethod: pick("lbMethod"),
+  };
 }
 
 // ── Proxy host form ───────────────────────────────────────────────────────────
@@ -84,10 +142,15 @@ export const proxyHostSchema = z.object({
   forwardHost: forwardHostSchema,
   forwardScheme: z.enum(["http", "https", "grpc", "grpcs"]).default("http"),
   forwardPort: portSchema,
-  // Both or neither — enforced in the route handlers (see checkBackupTarget),
+  // Both or neither — enforced in the route handlers (see checkUpstreamConfig),
   // not via .superRefine, for the same .partial() reason as checkSelfLoopPorts.
   backupHost: forwardHostSchema.nullable().optional(),
   backupPort: portSchema.nullable().optional(),
+  // Further load-balanced nodes besides forwardHost:forwardPort.
+  extraUpstreams: z.array(upstreamNodeSchema).max(MAX_EXTRA_UPSTREAMS).default([]),
+  forwardWeight: upstreamWeightSchema.default(1),
+  lbMethod: z.enum(LB_METHODS).default("round_robin"),
+  offlinePage: z.boolean().default(false),
   listenPort: portSchema.default(80),
   httpsPort: portSchema.default(443),
   sslEnabled: z.boolean().default(false),

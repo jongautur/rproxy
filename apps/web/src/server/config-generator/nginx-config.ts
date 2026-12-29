@@ -37,6 +37,36 @@ function validateProxyTarget(host: string, port: number): void {
   }
 }
 
+const LB_DIRECTIVES: Record<string, string | null> = {
+  round_robin: null, // nginx's default, no directive
+  least_conn: "least_conn",
+  ip_hash: "ip_hash",
+};
+
+interface UpstreamTarget { host: string; port: number; weight: number }
+
+function validateWeight(weight: unknown): number {
+  if (weight === undefined || weight === null) return 1;
+  if (typeof weight !== "number" || !Number.isInteger(weight) || weight < 1 || weight > 100) {
+    throw new Error(`Invalid upstream weight: ${String(weight)}`);
+  }
+  return weight;
+}
+
+// extraUpstreams is a JSON column: re-check every node here rather than
+// trusting that the API validated it, as with forwardHost and backupHost.
+function parseExtraUpstreams(value: unknown): UpstreamTarget[] {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) throw new Error("extraUpstreams must be an array");
+  return value.map((node: unknown) => {
+    if (!node || typeof node !== "object") throw new Error("Invalid upstream node");
+    const { host, port, weight } = node as Record<string, unknown>;
+    if (typeof host !== "string" || typeof port !== "number") throw new Error("Invalid upstream node");
+    validateProxyTarget(host, port);
+    return { host, port, weight: validateWeight(weight) };
+  });
+}
+
 function validateDomain(domain: string): void {
   // Strip the wildcard prefix for file-path safety
   const base = domain.startsWith("*.") ? domain.slice(2) : domain;
@@ -81,6 +111,45 @@ interface GeneratorOptions {
 export const CUSTOM_403_URI = "/_rproxy_403.html";
 export const PAGES_DIR = "/var/lib/rproxy/pages";
 export const CUSTOM_403_FILE = path.join(PAGES_DIR, "_rproxy_403.html");
+export const OFFLINE_PAGE_URI = "/_rproxy_offline.html";
+export const OFFLINE_PAGE_FILE = path.join(PAGES_DIR, "_rproxy_offline.html");
+
+// Served with status 503 when no upstream node answers (offlinePage on).
+// Static and self-contained: nothing else may be up when it is needed.
+export const OFFLINE_PAGE_HTML = `<!DOCTYPE html>
+<html lang="is">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="refresh" content="30">
+<meta name="robots" content="noindex">
+<title>Tímabundið óaðgengilegt · Temporarily unavailable</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center;
+         font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+         background: #f6f7f9; color: #1f2328; }
+  main { max-width: 32rem; padding: 2rem; text-align: center; }
+  h1 { font-size: 1.5rem; margin: 0 0 .5rem; }
+  p { margin: .25rem 0; line-height: 1.5; color: #57606a; }
+  hr { border: 0; border-top: 1px solid #d0d7de; margin: 1.5rem auto; width: 4rem; }
+  @media (prefers-color-scheme: dark) {
+    body { background: #0d1117; color: #e6edf3; }
+    p { color: #8d96a0; } hr { border-color: #30363d; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>Þjónustan er tímabundið óaðgengileg</h1>
+  <p>Við erum að vinna í málinu. Síðan reynir aftur sjálfkrafa eftir smá stund.</p>
+  <hr>
+  <h1>This service is temporarily unavailable</h1>
+  <p>We are working on it. This page will retry automatically shortly.</p>
+</main>
+</body>
+</html>
+`;
 
 export function generateNginxConfig(opts: GeneratorOptions): string {
   const { proxy, certificate } = opts;
@@ -91,6 +160,15 @@ export function generateNginxConfig(opts: GeneratorOptions): string {
   if (!isStatic) validateProxyTarget(proxy.forwardHost, proxy.forwardPort);
   const hasBackup = !isStatic && !!proxy.backupHost && proxy.backupPort != null;
   if (hasBackup) validateProxyTarget(proxy.backupHost!, proxy.backupPort!);
+  const extraUpstreams = isStatic ? [] : parseExtraUpstreams(proxy.extraUpstreams);
+  const forwardWeight = validateWeight(proxy.forwardWeight);
+  const lbMethod = proxy.lbMethod ?? "round_robin";
+  if (!(lbMethod in LB_DIRECTIVES)) throw new Error(`Invalid load balancing method: ${lbMethod}`);
+  if (hasBackup && lbMethod === "ip_hash") {
+    throw new Error("A backup server cannot be combined with ip_hash");
+  }
+  // More than one server in the upstream: fail over quickly between them.
+  const hasFailover = hasBackup || extraUpstreams.length > 0;
   if (!isValidPort(proxy.listenPort)) throw new Error(`Invalid listen port: ${proxy.listenPort}`);
 
   if (proxy.customLocations && !validateNginxDirective(proxy.customLocations)) {
@@ -103,7 +181,6 @@ export function generateNginxConfig(opts: GeneratorOptions): string {
   // ── Safe interpolation-only variables ─────────────────────────────────────
   const domain = escapeNginxString(sanitizeNginxValue(proxy.domain));
   const forwardScheme = (proxy.forwardScheme ?? "http") as "http" | "https" | "grpc" | "grpcs";
-  const forwardHost = escapeNginxString(sanitizeNginxValue(proxy.forwardHost));
   const forwardPort = proxy.forwardPort; // integer, already validated
   const listenPort = proxy.listenPort;   // HTTP port
   const httpsPort  = proxy.httpsPort;    // HTTPS port (used when SSL enabled)
@@ -120,15 +197,25 @@ export function generateNginxConfig(opts: GeneratorOptions): string {
   // ── Upstream ───────────────────────────────────────────────────────────────
   if (!isStatic) {
     lines.push(`upstream ${upstreamName} {`);
+    // nginx wants the balancing method before keepalive.
+    const lbDirective = extraUpstreams.length > 0 ? LB_DIRECTIVES[lbMethod] : null;
+    if (lbDirective) lines.push(`    ${lbDirective};`);
+    // With more than one server, one failed attempt marks a node down for
+    // 15s and nginx re-probes it once fail_timeout expires. nginx only sends
+    // traffic to a `backup` server while every other node is down.
+    const nodes: UpstreamTarget[] = [
+      { host: proxy.forwardHost, port: forwardPort, weight: forwardWeight },
+      ...extraUpstreams,
+    ];
+    for (const node of nodes) {
+      const host = escapeNginxString(sanitizeNginxValue(node.host));
+      const weight = node.weight !== 1 ? ` weight=${node.weight}` : "";
+      const fails = hasFailover ? " max_fails=1 fail_timeout=15s" : "";
+      lines.push(`    server ${host}:${node.port}${weight}${fails};`);
+    }
     if (hasBackup) {
-      // One failed attempt marks the primary down for 15s; nginx only sends
-      // traffic to a `backup` server while every primary is down, and
-      // re-probes the primary once fail_timeout expires.
       const backupHost = escapeNginxString(sanitizeNginxValue(proxy.backupHost!));
-      lines.push(`    server ${forwardHost}:${forwardPort} max_fails=1 fail_timeout=15s;`);
       lines.push(`    server ${backupHost}:${proxy.backupPort} backup;`);
-    } else {
-      lines.push(`    server ${forwardHost}:${forwardPort};`);
     }
     // Without this nginx opens a new connection for every request, and each
     // closed one holds a local port for a minute: at about 470 requests a
@@ -232,6 +319,19 @@ export function generateNginxConfig(opts: GeneratorOptions): string {
   }
 
   // ── Custom 403 page (global, Settings → Nginx) ─────────────────────────────
+  // ── Offline page (every upstream node down) ────────────────────────────────
+  // Only nginx's own 502/504 (no node answered) are caught: a backend's own
+  // error pages pass through, since proxy_intercept_errors stays off. 503 is
+  // left out because limit_req rejections use it too.
+  if (proxy.offlinePage && !isStatic && (forwardScheme === "http" || forwardScheme === "https")) {
+    lines.push(`    error_page 502 504 =503 ${OFFLINE_PAGE_URI};`);
+    lines.push(`    location = ${OFFLINE_PAGE_URI} {`);
+    lines.push(`        root ${PAGES_DIR};`);
+    lines.push(`        internal;`);
+    lines.push(`    }`);
+    lines.push(``);
+  }
+
   if (opts.custom403Enabled) {
     lines.push(`    error_page 403 ${CUSTOM_403_URI};`);
     lines.push(`    location = ${CUSTOM_403_URI} {`);
@@ -296,7 +396,7 @@ export function generateNginxConfig(opts: GeneratorOptions): string {
     lines.push(`        grpc_set_header X-Real-IP $remote_addr;`);
     lines.push(`        grpc_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`);
     lines.push(`        grpc_set_header X-Forwarded-Proto $scheme;`);
-    if (hasBackup) {
+    if (hasFailover) {
       lines.push(`        grpc_connect_timeout 3s;`);
       lines.push(`        grpc_next_upstream error timeout http_502 http_503;`);
     }
@@ -345,9 +445,9 @@ export function generateNginxConfig(opts: GeneratorOptions): string {
     };
     locationDefault("proxy_buffering", "off");
     locationDefault("proxy_request_buffering", "off");
-    // Fail over quickly when a backup is available.
-    locationDefault("proxy_connect_timeout", hasBackup ? "3s" : "60s");
-    if (hasBackup) {
+    // Fail over quickly when another node or a backup is available.
+    locationDefault("proxy_connect_timeout", hasFailover ? "3s" : "60s");
+    if (hasFailover) {
       lines.push(`        proxy_next_upstream error timeout http_502 http_503;`);
     }
     locationDefault("proxy_send_timeout", "60s");

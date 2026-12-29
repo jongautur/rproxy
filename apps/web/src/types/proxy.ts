@@ -9,6 +9,10 @@ export interface ProxyHostFormData {
   forwardPort: number;
   backupHost?: string | null;
   backupPort?: number | null;
+  extraUpstreams?: { host: string; port: number; weight: number }[];
+  forwardWeight?: number;
+  lbMethod?: "round_robin" | "least_conn" | "ip_hash";
+  offlinePage?: boolean;
   listenPort: number;
   httpsPort: number;
   sslEnabled: boolean;

@@ -150,6 +150,19 @@ describe.skipIf(!nginxAvailable)("nginx config integration", () => {
     expect(result.code, result.output).toBe(0);
   });
 
+  it.each(["round_robin", "least_conn", "ip_hash"])("generates a %s load-balanced host with an offline page that passes nginx -t", lbMethod => {
+    const proxy = {
+      id: "p3", domain: "lb.example.com", hostType: "PROXY", forwardScheme: "http",
+      forwardHost: "127.0.0.1", forwardPort: 8080, forwardWeight: 2, lbMethod, offlinePage: true,
+      extraUpstreams: [{ host: "127.0.0.3", port: 8080, weight: 1 }, { host: "localhost", port: 8081, weight: 5 }],
+      ...(lbMethod !== "ip_hash" && { backupHost: "127.0.0.2", backupPort: 8080 }),
+      listenPort: 18083, httpsPort: 18446, sslEnabled: false, forceHttps: false,
+      http2: false, websocket: true, accessLog: false, errorLog: false,
+    } as unknown as ProxyHost;
+    const result = runNginxT(generateNginxConfig({ proxy, certificate: null }));
+    expect(result.code, result.output).toBe(0);
+  });
+
   it("generates a redirect host config that passes `nginx -t`", () => {
     const redirect = {
       id: "r1",

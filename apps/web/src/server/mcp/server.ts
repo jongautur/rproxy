@@ -4,7 +4,8 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import {
   proxyHostSchema, redirectHostSchema, certificateSchema, apiRouteSchema,
-  streamHostSchema, streamHostPatchSchema, checkSelfLoopPorts,
+  streamHostSchema, streamHostPatchSchema, checkSelfLoopPorts, checkUpstreamConfig, mergeUpstreamFields,
+  upstreamNodeSchema, LB_METHODS, MAX_EXTRA_UPSTREAMS, forwardHostSchema, portSchema,
 } from "@/lib/validation";
 import { createProxy, updateProxy, toggleProxy } from "@/server/services/proxy.service";
 import { createRedirect, updateRedirect, toggleRedirect } from "@/server/services/redirect.service";
@@ -38,6 +39,28 @@ const certificateSummary = {
   lastRenewAt: true, renewError: true, dnsProvider: true,
 } as const;
 
+// A proxy host's upstream as one list: forwardHost:forwardPort is node 1.
+function loadBalancingView(p: {
+  id: string; domain: string; hostType: string; forwardScheme: string;
+  forwardHost: string; forwardPort: number; forwardWeight: number; extraUpstreams: unknown;
+  lbMethod: string; backupHost: string | null; backupPort: number | null; offlinePage: boolean;
+}) {
+  const extra = Array.isArray(p.extraUpstreams) ? (p.extraUpstreams as { host: string; port: number; weight?: number }[]) : [];
+  return {
+    proxyId: p.id,
+    domain: p.domain,
+    scheme: p.forwardScheme,
+    nodes: [
+      { host: p.forwardHost, port: p.forwardPort, weight: p.forwardWeight },
+      ...extra.map((n) => ({ host: n.host, port: n.port, weight: n.weight ?? 1 })),
+    ],
+    // nginx ignores the method while there is a single node.
+    lbMethod: p.lbMethod,
+    backup: p.backupHost && p.backupPort != null ? { host: p.backupHost, port: p.backupPort } : null,
+    offlinePage: p.offlinePage,
+  };
+}
+
 function json(data: unknown): CallToolResult {
   return { content: [{ type: "text", text: JSON.stringify(data, null, 2) }] };
 }
@@ -70,7 +93,9 @@ export function buildMcpServer(principal: McpPrincipal, clientIp: string): McpSe
       instructions:
         "rproxy manages nginx on this host: proxy hosts, redirects, TCP/UDP streams, Let's Encrypt certificates " +
         "and an API Gateway. Every write is validated, tested with `nginx -t` and rolled back on failure. " +
-        "Look things up with the list_* tools before changing them, and pass ids exactly as returned.",
+        "Look things up with the list_* tools before changing them, and pass ids exactly as returned. " +
+        "A proxy host can load-balance over several backend nodes with an optional backup and offline page: " +
+        "read it with get_load_balancing and change it with set_load_balancing.",
     }
   );
 
@@ -104,6 +129,7 @@ export function buildMcpServer(principal: McpPrincipal, clientIp: string): McpSe
       },
       select: {
         id: true, domain: true, forwardScheme: true, forwardHost: true, forwardPort: true,
+        extraUpstreams: true, lbMethod: true, backupHost: true, backupPort: true, offlinePage: true,
         sslEnabled: true, forceHttps: true, enabled: true, status: true, certificateId: true, accessListId: true,
       },
       orderBy: { domain: "asc" },
@@ -160,6 +186,25 @@ export function buildMcpServer(principal: McpPrincipal, clientIp: string): McpSe
     description: "List access lists (IP allow/deny rules and basic-auth users) and the hosts using them. Password hashes are not returned.",
     annotations: READ_ONLY,
   }, async () => guarded(async () => json(await listAccessLists())));
+
+  server.registerTool("get_load_balancing", {
+    description:
+      "Show a proxy host's load balancing: its backend nodes (node 1 is the forward host) with weights, the method, " +
+      "the backup server, whether the offline page is on, and the latest health check. The health check probes every " +
+      "node: it is UP while any node answers, and its error names the nodes that are down.",
+    inputSchema: { id: z.string() },
+    annotations: READ_ONLY,
+  }, async ({ id }) => guarded(async () => {
+    const proxy = await prisma.proxyHost.findUnique({ where: { id } });
+    if (!proxy) return fail("Proxy host not found");
+    if (proxy.hostType === "STATIC") return fail("Static sites have no upstream to balance");
+    const health = await prisma.healthCheck.findFirst({
+      where: { proxyHostId: id },
+      orderBy: { checkedAt: "desc" },
+      select: { status: true, statusCode: true, responseTime: true, error: true, checkedAt: true },
+    });
+    return json({ ...loadBalancingView(proxy), health: health ?? { status: "UNKNOWN" } });
+  }));
 
   server.registerTool("get_health_status", {
     description: "Latest upstream health check result for every proxy host.",
@@ -220,13 +265,15 @@ export function buildMcpServer(principal: McpPrincipal, clientIp: string): McpSe
   // ── Write tools (WRITE-scoped tokens of ADMIN users only) ──────────────────
 
   server.registerTool("create_proxy_host", {
-    description: "Create a proxy host and deploy it (nginx -t, reload, or roll back). For HTTPS, issue a certificate first with request_certificate and pass its id with sslEnabled: true.",
+    description: "Create a proxy host and deploy it (nginx -t, reload, or roll back). For HTTPS, issue a certificate first with request_certificate and pass its id with sslEnabled: true. For several backend nodes, pass extraUpstreams (forwardHost is node 1) and lbMethod, or create the host and then call set_load_balancing.",
     inputSchema: proxyHostSchema,
     annotations: WRITE,
   }, async (data) => guarded(async () => {
     log("create_proxy_host");
     const loopError = checkSelfLoopPorts([data.listenPort, data.httpsPort]);
     if (loopError) return fail(loopError);
+    const upstreamError = checkUpstreamConfig(data);
+    if (upstreamError) return fail(upstreamError);
     if (await prisma.proxyHost.findUnique({ where: { domain: data.domain } })) {
       return fail("A proxy for this domain already exists");
     }
@@ -240,11 +287,52 @@ export function buildMcpServer(principal: McpPrincipal, clientIp: string): McpSe
     annotations: { ...WRITE, idempotentHint: true },
   }, async ({ id, ...data }) => guarded(async () => {
     log("update_proxy_host");
-    if (!(await prisma.proxyHost.findUnique({ where: { id }, select: { id: true } }))) return fail("Proxy host not found");
+    const stored = await prisma.proxyHost.findUnique({ where: { id } });
+    if (!stored) return fail("Proxy host not found");
     const loopError = checkSelfLoopPorts([data.listenPort, data.httpsPort]);
     if (loopError) return fail(loopError);
+    const upstreamError = checkUpstreamConfig(mergeUpstreamFields(stored, data));
+    if (upstreamError) return fail(upstreamError);
     const { proxy, deploy } = await updateProxy(id, data, userId);
     return deployed({ proxy }, deploy);
+  }));
+
+  server.registerTool("set_load_balancing", {
+    description:
+      "Set a proxy host's backend nodes and redeploy it. `nodes` replaces the whole list: the first node becomes the " +
+      "forward host, and all nodes use the host's scheme. To take a node out (e.g. while upgrading it), call this " +
+      "without it, then again with it to put it back; read the current list with get_load_balancing first. " +
+      "lbMethod: round_robin (default), least_conn, or ip_hash (each client IP sticks to one node; cannot be used " +
+      "with a backup). backup: a server used only while every node is down, or null to remove it. offlinePage: " +
+      "serve a built-in 503 page when nothing answers (HTTP/HTTPS only). Omitted fields keep their current value. " +
+      "A failing node is skipped for 15s and the request retried on another node.",
+    inputSchema: {
+      id: z.string(),
+      nodes: z.array(upstreamNodeSchema).min(1).max(MAX_EXTRA_UPSTREAMS + 1),
+      lbMethod: z.enum(LB_METHODS).optional(),
+      backup: z.object({ host: forwardHostSchema, port: portSchema }).nullable().optional(),
+      offlinePage: z.boolean().optional(),
+    },
+    annotations: { ...WRITE, idempotentHint: true },
+  }, async ({ id, nodes, lbMethod, backup, offlinePage }) => guarded(async () => {
+    log("set_load_balancing");
+    const stored = await prisma.proxyHost.findUnique({ where: { id } });
+    if (!stored) return fail("Proxy host not found");
+    if (stored.hostType === "STATIC") return fail("Static sites have no upstream to balance");
+    const [first, ...rest] = nodes;
+    const patch = {
+      forwardHost: first!.host,
+      forwardPort: first!.port,
+      forwardWeight: first!.weight,
+      extraUpstreams: rest,
+      ...(lbMethod !== undefined && { lbMethod }),
+      ...(backup !== undefined && { backupHost: backup?.host ?? null, backupPort: backup?.port ?? null }),
+      ...(offlinePage !== undefined && { offlinePage }),
+    };
+    const upstreamError = checkUpstreamConfig(mergeUpstreamFields(stored, patch));
+    if (upstreamError) return fail(upstreamError);
+    const { proxy, deploy } = await updateProxy(id, patch, userId);
+    return deployed({ loadBalancing: loadBalancingView(proxy) }, deploy);
   }));
 
   server.registerTool("set_proxy_host_enabled", {

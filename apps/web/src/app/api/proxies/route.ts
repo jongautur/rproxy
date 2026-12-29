@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { requireSession, requireAdmin } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { proxyHostSchema, checkSelfLoopPorts, checkBackupTarget } from "@/lib/validation";
+import { proxyHostSchema, checkSelfLoopPorts, checkUpstreamConfig } from "@/lib/validation";
 import { createProxy } from "@/server/services/proxy.service";
 import { ok, created, badRequest, forbidden, fromError } from "@/lib/api-response";
 
@@ -65,8 +65,8 @@ export async function POST(req: NextRequest) {
     const loopError = checkSelfLoopPorts([parsed.data.listenPort, parsed.data.httpsPort]);
     if (loopError) return badRequest(loopError);
 
-    const backupError = checkBackupTarget(parsed.data.backupHost, parsed.data.backupPort);
-    if (backupError) return badRequest(backupError);
+    const upstreamError = checkUpstreamConfig(parsed.data);
+    if (upstreamError) return badRequest(upstreamError);
 
     const existing = await prisma.proxyHost.findUnique({
       where: { domain: parsed.data.domain },

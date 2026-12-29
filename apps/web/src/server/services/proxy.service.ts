@@ -1,9 +1,9 @@
 import path from "path";
-import { rm } from "fs/promises";
+import { rm, mkdir, writeFile, chmod } from "fs/promises";
 import { stageSite, staticSiteRoot, staticHostDirectory, StaticUploadError } from "@/server/static-sites";
 
 import { prisma } from "@/lib/prisma";
-import { generateNginxConfig, domainToFilename } from "@/server/config-generator/nginx-config";
+import { generateNginxConfig, domainToFilename, OFFLINE_PAGE_FILE, OFFLINE_PAGE_HTML } from "@/server/config-generator/nginx-config";
 import { deploySiteConfig, removeSiteConfig, setSiteEnabled, type DeployResult } from "@/server/services/nginx-deploy.service";
 import { getIntegration, resolveZoneForDomain, upsertARecord, getPublicIp, deleteARecord, setRecordProxied, listZones, matchZoneForDomain, findARecord } from "@/server/services/cloudflare.service";
 import { createLocalDnsRecord } from "@/server/services/local-dns.service";
@@ -23,7 +23,17 @@ const SITES_AVAILABLE = "/etc/nginx/sites-available";
 
 export type { DeployResult };
 
+// Rewritten on every deploy that uses it, so an upgrade's new text goes out
+// with the next deploy. nginx (www-data) must read it: world-readable.
+async function ensureOfflinePage(): Promise<void> {
+  await mkdir(path.dirname(OFFLINE_PAGE_FILE), { recursive: true });
+  await writeFile(OFFLINE_PAGE_FILE, OFFLINE_PAGE_HTML, "utf-8");
+  await chmod(OFFLINE_PAGE_FILE, 0o644);
+}
+
 async function deployConfig(proxy: ProxyHost): Promise<DeployResult> {
+  if (proxy.offlinePage) await ensureOfflinePage();
+
   const [cert, accessList, custom403Setting] = await Promise.all([
     proxy.certificateId
       ? prisma.certificate.findUnique({ where: { id: proxy.certificateId } })
@@ -131,6 +141,10 @@ export async function createProxy(
       forwardPort: data.forwardPort,
       backupHost: data.backupHost ?? null,
       backupPort: data.backupPort ?? null,
+      extraUpstreams: data.extraUpstreams ?? [],
+      forwardWeight: data.forwardWeight ?? 1,
+      lbMethod: data.lbMethod ?? "round_robin",
+      offlinePage: data.offlinePage ?? false,
       listenPort: data.listenPort,
       httpsPort: data.httpsPort,
       sslEnabled: data.sslEnabled,

@@ -229,6 +229,67 @@ describe("backup upstream", () => {
   });
 });
 
+describe("load-balanced upstream", () => {
+  const twoNodes = { extraUpstreams: [{ host: "10.0.0.7", port: 8080, weight: 1 }] };
+  const upstreamOf = (overrides: Partial<ProxyHost>) => {
+    const config = generateNginxConfig({ proxy: makeProxy(overrides), certificate: null });
+    return { config, upstream: config.slice(config.indexOf("upstream "), config.indexOf("}")) };
+  };
+
+  it("renders every node with fast failover, round robin by default", () => {
+    const { config, upstream } = upstreamOf(twoNodes);
+    expect(upstream).toContain("    server 10.0.0.5:8080 max_fails=1 fail_timeout=15s;\n    server 10.0.0.7:8080 max_fails=1 fail_timeout=15s;");
+    expect(upstream).not.toMatch(/least_conn|ip_hash/);
+    expect(config).toContain("proxy_connect_timeout 3s;");
+    expect(config).toContain("proxy_next_upstream error timeout http_502 http_503;");
+  });
+
+  it("puts the method before keepalive and renders weights other than 1", () => {
+    const { upstream } = upstreamOf({
+      lbMethod: "least_conn", forwardWeight: 3,
+      extraUpstreams: [{ host: "node2.lan", port: 9000, weight: 1 }],
+    });
+    expect(upstream.indexOf("least_conn;")).toBeLessThan(upstream.indexOf("server "));
+    expect(upstream).toContain("server 10.0.0.5:8080 weight=3 max_fails=1 fail_timeout=15s;");
+    expect(upstream).toContain("server node2.lan:9000 max_fails=1 fail_timeout=15s;");
+    expect(upstream.lastIndexOf("server ")).toBeLessThan(upstream.indexOf("keepalive 64;"));
+  });
+
+  it("ignores the method while there is a single node", () => {
+    expect(upstreamOf({ lbMethod: "ip_hash" }).upstream).not.toContain("ip_hash");
+  });
+
+  it("keeps a backup server after the nodes", () => {
+    const { upstream } = upstreamOf({ ...twoNodes, backupHost: "10.0.0.9", backupPort: 80 });
+    expect(upstream.indexOf("10.0.0.7")).toBeLessThan(upstream.indexOf("server 10.0.0.9:80 backup;"));
+  });
+
+  it("rejects ip_hash with a backup, bad nodes and bad weights", () => {
+    const gen = (o: Partial<ProxyHost>) => () => generateNginxConfig({ proxy: makeProxy(o), certificate: null });
+    expect(gen({ ...twoNodes, lbMethod: "ip_hash", backupHost: "10.0.0.9", backupPort: 80 })).toThrow(/ip_hash/);
+    expect(gen({ extraUpstreams: [{ host: "x; include /etc/passwd", port: 80 }] })).toThrow(/Invalid forward host/);
+    expect(gen({ extraUpstreams: [{ host: "10.0.0.7", port: 70000 }] })).toThrow(/Invalid forward port/);
+    expect(gen({ extraUpstreams: [{ host: "10.0.0.7", port: 80, weight: 0 }] })).toThrow(/weight/);
+    expect(gen({ extraUpstreams: "10.0.0.7:80" })).toThrow(/array/);
+    expect(gen({ ...twoNodes, lbMethod: "random two" })).toThrow(/load balancing method/);
+  });
+});
+
+describe("offline page", () => {
+  it("serves the built-in page as a 503 when nginx gets no answer", () => {
+    const config = generateNginxConfig({ proxy: makeProxy({ offlinePage: true }), certificate: null });
+    expect(config).toContain("error_page 502 504 =503 /_rproxy_offline.html;");
+    expect(config).toMatch(/location = \/_rproxy_offline\.html \{\n\s+root \/var\/lib\/rproxy\/pages;\n\s+internal;/);
+  });
+
+  it("is off by default and skipped for gRPC", () => {
+    expect(generateNginxConfig({ proxy: makeProxy(), certificate: null })).not.toContain("_rproxy_offline");
+    expect(generateNginxConfig({
+      proxy: makeProxy({ offlinePage: true, forwardScheme: "grpc" }), certificate: null,
+    })).not.toContain("_rproxy_offline");
+  });
+});
+
 it("overrides buffering and timeouts only in the matching location", () => {
   const proxy = makeProxy({ customLocations: `
     proxy_buffering on;

@@ -113,6 +113,14 @@ model ProxyHost {
   // upstream block, only used by nginx while the primary is marked down.
   backupHost    String? @map("backup_host")
   backupPort    Int?    @map("backup_port")
+  // Load balancing: forwardHost:forwardPort is the first node; these are the
+  // others, as [{ host, port, weight }]. All nodes share forwardScheme.
+  extraUpstreams Json    @default("[]") @map("extra_upstreams")
+  forwardWeight  Int     @default(1) @map("forward_weight")
+  // round_robin | least_conn | ip_hash
+  lbMethod       String  @default("round_robin") @map("lb_method")
+  // Serve rproxy's built-in offline page (503) when no node answers.
+  offlinePage    Boolean @default(false) @map("offline_page")
   listenPort    Int     @default(80) @map("listen_port")
   httpsPort     Int     @default(443) @map("https_port")
   sslEnabled    Boolean @default(false) @map("ssl_enabled")

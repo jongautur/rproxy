@@ -110,6 +110,10 @@ interface Props {
   onSaved: () => void;
 }
 
+interface NodeRow { key: number; host: string; port: string; weight: string; }
+type LbMethod = "round_robin" | "least_conn" | "ip_hash";
+let nodeKey = 0;
+
 interface FormState {
   hostType: "PROXY" | "STATIC";
   spaFallback: boolean;
@@ -119,6 +123,10 @@ interface FormState {
   forwardPort: string;
   backupHost: string;
   backupPort: string;
+  extraNodes: NodeRow[];
+  forwardWeight: string;
+  lbMethod: LbMethod;
+  offlinePage: boolean;
   listenPort: string;
   httpsPort: string;
   sslEnabled: boolean;
@@ -142,6 +150,10 @@ const DEFAULT: FormState = {
   forwardPort: "80",
   backupHost: "",
   backupPort: "",
+  extraNodes: [],
+  forwardWeight: "1",
+  lbMethod: "round_robin",
+  offlinePage: false,
   listenPort: "80",
   httpsPort: "443",
   sslEnabled: false,
@@ -224,6 +236,11 @@ export function ProxyFormDialog({ open, onOpenChange, proxy, onSaved }: Props) {
       forwardPort: fp,
       backupHost: p.backupHost ?? "",
       backupPort: p.backupPort != null ? String(p.backupPort) : "",
+      extraNodes: (Array.isArray(p.extraUpstreams) ? p.extraUpstreams as { host: string; port: number; weight?: number }[] : [])
+        .map((n) => ({ key: ++nodeKey, host: n.host, port: String(n.port), weight: String(n.weight ?? 1) })),
+      forwardWeight: String(p.forwardWeight ?? 1),
+      lbMethod: (p.lbMethod ?? "round_robin") as LbMethod,
+      offlinePage: p.offlinePage ?? false,
       listenPort: String(p.listenPort),
       httpsPort: String(p.httpsPort),
       sslEnabled: p.sslEnabled,
@@ -345,6 +362,19 @@ export function ProxyFormDialog({ open, onOpenChange, proxy, onSaved }: Props) {
       if (!form.backupHost.trim()) e.backupHost = "Backup host is required when a backup port is set";
       if (!bport || bport < 1 || bport > 65535) e.backupPort = "Port must be 1–65535";
     }
+    if (form.hostType === "PROXY") {
+      const validWeight = (w: string) => { const n = Number(w); return Number.isInteger(n) && n >= 1 && n <= 100; };
+      if (form.extraNodes.length > 0 && !validWeight(form.forwardWeight)) e.nodes = "Weights must be whole numbers from 1 to 100";
+      for (const n of form.extraNodes) {
+        const nport = parseInt(n.port, 10);
+        if (!n.host.trim()) e.nodes = "Every node needs a hostname or IP";
+        else if (!nport || nport < 1 || nport > 65535) e.nodes = "Node ports must be 1–65535";
+        else if (!validWeight(n.weight)) e.nodes = "Weights must be whole numbers from 1 to 100";
+      }
+      if (form.lbMethod === "ip_hash" && form.extraNodes.length > 0 && form.backupHost.trim()) {
+        e.backupHost = "IP hash cannot be combined with a backup server";
+      }
+    }
     const lport = parseInt(form.listenPort, 10);
     if (!lport || lport < 1 || lport > 65535) e.listenPort = "Port must be 1–65535";
     if (form.sslEnabled) {
@@ -373,6 +403,12 @@ export function ProxyFormDialog({ open, onOpenChange, proxy, onSaved }: Props) {
         forwardPort: form.hostType === "STATIC" ? 80 : parseInt(form.forwardPort, 10),
         backupHost: form.hostType === "PROXY" && form.backupHost.trim() ? form.backupHost.trim() : null,
         backupPort: form.hostType === "PROXY" && form.backupHost.trim() ? parseInt(form.backupPort, 10) : null,
+        extraUpstreams: form.hostType === "PROXY"
+          ? form.extraNodes.map((n) => ({ host: n.host.trim(), port: parseInt(n.port, 10), weight: Number(n.weight) }))
+          : [],
+        forwardWeight: form.extraNodes.length > 0 ? Number(form.forwardWeight) : 1,
+        lbMethod: form.lbMethod,
+        offlinePage: form.hostType === "PROXY" && form.offlinePage,
         listenPort: parseInt(form.listenPort, 10),
         httpsPort: parseInt(form.httpsPort, 10),
         sslEnabled: form.sslEnabled,
@@ -615,6 +651,86 @@ export function ProxyFormDialog({ open, onOpenChange, proxy, onSaved }: Props) {
                 {errors.forwardPort && <p className="text-xs text-destructive">{errors.forwardPort}</p>}
               </div>
 
+              <div className="col-span-2 space-y-3 rounded-md border p-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <Label>Load balancing</Label>
+                    <p className="text-xs text-muted-foreground">
+                      Add more backend nodes to spread traffic. The forward host above is node 1; all nodes use the same scheme.
+                    </p>
+                  </div>
+                  <Button
+                    type="button" variant="outline" size="sm"
+                    disabled={form.extraNodes.length >= 15}
+                    onClick={() => set("extraNodes", [...form.extraNodes, { key: ++nodeKey, host: "", port: form.forwardPort, weight: "1" }])}
+                  >
+                    <PlusCircle className="h-4 w-4 mr-1" /> Add node
+                  </Button>
+                </div>
+                {form.extraNodes.length > 0 && <>
+                  <div className="flex items-center gap-2 text-sm">
+                    <span className="flex-1 truncate text-muted-foreground">
+                      Node 1: {form.forwardHost || "forward host"}:{form.forwardPort}
+                    </span>
+                    <Label htmlFor="forwardWeight" className="text-xs text-muted-foreground">Weight</Label>
+                    <Input
+                      id="forwardWeight" type="number" min={1} max={100} className="w-20"
+                      value={form.forwardWeight} onChange={(e) => set("forwardWeight", e.target.value)}
+                    />
+                    <span className="w-9" />
+                  </div>
+                  {form.extraNodes.map((n, i) => (
+                    <div key={n.key} className="flex items-center gap-2">
+                      <Input
+                        aria-label={`Node ${i + 2} host`} placeholder="192.168.1.21" className="flex-1"
+                        value={n.host}
+                        onChange={(e) => set("extraNodes", form.extraNodes.map((x) => x.key === n.key ? { ...x, host: e.target.value } : x))}
+                      />
+                      <Input
+                        aria-label={`Node ${i + 2} port`} type="number" min={1} max={65535} placeholder="Port" className="w-24"
+                        value={n.port}
+                        onChange={(e) => set("extraNodes", form.extraNodes.map((x) => x.key === n.key ? { ...x, port: e.target.value } : x))}
+                      />
+                      <Input
+                        aria-label={`Node ${i + 2} weight`} type="number" min={1} max={100} className="w-20"
+                        value={n.weight}
+                        onChange={(e) => set("extraNodes", form.extraNodes.map((x) => x.key === n.key ? { ...x, weight: e.target.value } : x))}
+                      />
+                      <Button
+                        type="button" variant="ghost" size="icon" aria-label={`Remove node ${i + 2}`}
+                        onClick={() => set("extraNodes", form.extraNodes.filter((x) => x.key !== n.key))}
+                      >
+                        <X className="h-4 w-4" />
+                      </Button>
+                    </div>
+                  ))}
+                  <div className="space-y-1">
+                    <Label>Method</Label>
+                    <Select value={form.lbMethod} onValueChange={(v) => set("lbMethod", v as LbMethod)}>
+                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="round_robin">Round robin: take turns</SelectItem>
+                        <SelectItem value="least_conn">Least connections: the least busy node</SelectItem>
+                        <SelectItem value="ip_hash">IP hash: each visitor sticks to one node</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <p className="text-xs text-muted-foreground">
+                      A node that fails is skipped for 15 seconds, then tried again. Higher weight means a larger share of traffic.
+                    </p>
+                  </div>
+                </>}
+                {errors.nodes && <p className="text-xs text-destructive">{errors.nodes}</p>}
+                <div className="flex items-center justify-between gap-4">
+                  <div>
+                    <Label htmlFor="offline-page">Offline page</Label>
+                    <p className="text-xs text-muted-foreground">
+                      When no node (and no backup) answers, show a built-in &quot;temporarily unavailable&quot; page (HTTP 503) instead of 502 Bad Gateway. HTTP/HTTPS only.
+                    </p>
+                  </div>
+                  <Switch id="offline-page" checked={form.offlinePage} onCheckedChange={(v) => set("offlinePage", v)} />
+                </div>
+              </div>
+
               <div className="space-y-2">
                 <Label htmlFor="backupHost">Backup Hostname / IP (optional)</Label>
                 <div className="flex gap-2">
@@ -637,7 +753,7 @@ export function ProxyFormDialog({ open, onOpenChange, proxy, onSaved }: Props) {
                   />
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  Used only while the primary is unreachable or returns 502/503. Same scheme as the primary.
+                  Used only while every node is unreachable or returns 502/503. Same scheme as the nodes.
                 </p>
                 {errors.backupHost && <p className="text-xs text-destructive">{errors.backupHost}</p>}
                 {errors.backupPort && <p className="text-xs text-destructive">{errors.backupPort}</p>}

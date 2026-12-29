@@ -57,6 +57,7 @@ Read tools (any token):
 | `list_certificates` | Certificates with status/expiry and the hosts using them |
 | `list_access_lists` | Access lists, IP rules, basic-auth usernames (never password hashes) |
 | `get_health_status` | Latest health check per proxy host |
+| `get_load_balancing` | One proxy host's nodes (node 1 = forward host) with weights, method, backup, offline page, and the latest health check incl. the error naming nodes that are down |
 | `list_gateway_apis` | API Gateway APIs with route/grant counts |
 | `list_gateway_routes` | Routes of one API (never the upstream auth secret) |
 | `list_gateway_customers` | Gateway customers with key/grant counts (never keys) |
@@ -66,6 +67,7 @@ Write tools (write tokens only. A read token doesn't even see them in `tools/lis
 | Tool | Notes |
 |---|---|
 | `create_proxy_host`, `update_proxy_host`, `set_proxy_host_enabled` | Same schema as the UI (`proxyHostSchema`), incl. the custom-directive blocklist |
+| `set_load_balancing` | Replaces a proxy host's node list (the first node becomes the forward host), and optionally sets the method, backup (`null` removes it) and offline page. Same checks as the UI (`checkUpstreamConfig`: no duplicate nodes, no backup with IP hash). Take a node out by calling it without that node |
 | `create_redirect_host`, `update_redirect_host`, `set_redirect_host_enabled` | |
 | `create_stream_host`, `update_stream_host`, `set_stream_host_enabled` | |
 | `request_certificate` | Let's Encrypt (HTTP-01/DNS-01) or self-signed. Custom uploads stay in the UI |
