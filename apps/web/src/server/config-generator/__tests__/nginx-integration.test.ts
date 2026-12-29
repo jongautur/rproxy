@@ -150,6 +150,19 @@ describe.skipIf(!nginxAvailable)("nginx config integration", () => {
     expect(result.code, result.output).toBe(0);
   });
 
+  // nginx rejects a second proxy_next_upstream in a location as a duplicate.
+  it("generates a host with its own proxy_next_upstream that passes nginx -t", () => {
+    const proxy = {
+      id: "p4", domain: "retry.example.com", hostType: "PROXY", forwardScheme: "http",
+      forwardHost: "127.0.0.1", forwardPort: 8080, backupHost: "127.0.0.2", backupPort: 8080,
+      listenPort: 18084, httpsPort: 18447, sslEnabled: false, forceHttps: false,
+      http2: false, websocket: false, accessLog: false, errorLog: false,
+      customLocations: "proxy_next_upstream error timeout;",
+    } as ProxyHost;
+    const result = runNginxT(generateNginxConfig({ proxy, certificate: null }));
+    expect(result.code, result.output).toBe(0);
+  });
+
   it.each(["round_robin", "least_conn", "ip_hash"])("generates a %s load-balanced host with an offline page that passes nginx -t", lbMethod => {
     const proxy = {
       id: "p3", domain: "lb.example.com", hostType: "PROXY", forwardScheme: "http",

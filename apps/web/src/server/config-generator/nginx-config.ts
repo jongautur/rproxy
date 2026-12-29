@@ -448,7 +448,9 @@ export function generateNginxConfig(opts: GeneratorOptions): string {
     // Fail over quickly when another node or a backup is available.
     locationDefault("proxy_connect_timeout", hasFailover ? "3s" : "60s");
     if (hasFailover) {
-      lines.push(`        proxy_next_upstream error timeout http_502 http_503;`);
+      // An app that answers 503 on purpose needs an override, or those
+      // answers mark its servers as down.
+      locationDefault("proxy_next_upstream", "error timeout http_502 http_503");
     }
     locationDefault("proxy_send_timeout", "60s");
     locationDefault("proxy_read_timeout", "60s");
