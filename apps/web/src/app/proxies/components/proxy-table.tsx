@@ -3,7 +3,7 @@
 import { useState, useEffect } from "react";
 import {
   Globe, Edit2, Trash2, ChevronLeft, ChevronRight,
-  CheckCircle2, XCircle, AlertCircle, Lock, Wifi, Loader2, Heart,
+  CheckCircle2, AlertCircle, Lock, Wifi, Loader2, Heart,
   ChevronDown, ChevronRight as ChevronRightIcon, Layers, Cloud,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";

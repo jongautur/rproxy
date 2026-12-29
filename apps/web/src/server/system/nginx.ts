@@ -3,10 +3,7 @@ import { prisma } from "@/lib/prisma";
 import type { NginxStatus } from "@/types/system";
 
 export async function getNginxStatus(): Promise<NginxStatus> {
-  const [isActiveResult, versionResult] = await Promise.all([
-    sudoExec("/bin/systemctl", ["is-active", "nginx"]),
-    safeExec("/usr/sbin/nginx", ["-v"]),
-  ]);
+  const isActiveResult = await sudoExec("/bin/systemctl", ["is-active", "nginx"]);
 
   const running = isActiveResult.stdout === "active";
 

@@ -3,7 +3,7 @@ import { requireSession, requireAdmin } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { proxyHostSchema, checkSelfLoopPorts, checkUpstreamConfig } from "@/lib/validation";
 import { createProxy } from "@/server/services/proxy.service";
-import { ok, created, badRequest, forbidden, fromError } from "@/lib/api-response";
+import { ok, created, badRequest, fromError } from "@/lib/api-response";
 
 export async function GET(req: NextRequest) {
   try {

@@ -2,6 +2,10 @@ import type { NextConfig } from "next";
 
 const config: NextConfig = {
   serverExternalPackages: ["@prisma/client"],
+  // The only images are small local logos, so the optimizer (/_next/image)
+  // buys nothing, and it is where Next's worst advisories have been (RCE
+  // via SVG/AVIF in 15.5.x). next/image then serves the files as they are.
+  images: { unoptimized: true },
   eslint: {
     ignoreDuringBuilds: false,
   },

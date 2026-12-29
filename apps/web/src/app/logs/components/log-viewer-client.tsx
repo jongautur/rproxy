@@ -2,13 +2,12 @@
 
 import { useState, useEffect, useRef, useCallback } from "react";
 import {
-  FileText, Play, Pause, RefreshCw, Download,
-  Search, ChevronUp, Loader2, Wifi, WifiOff, Filter,
+  FileText, Play, Pause, RefreshCw, Download, ChevronUp, Loader2, Wifi, WifiOff, Filter,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { Card, CardHeader } from "@/components/ui/card";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";

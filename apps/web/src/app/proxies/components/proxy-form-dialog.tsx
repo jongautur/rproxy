@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, type ReactNode } from "react";
-import { Loader2, CheckCircle2, XCircle, ChevronDown, ChevronUp, PlusCircle, X } from "lucide-react";
+import { Loader2, CheckCircle2, XCircle, PlusCircle, X } from "lucide-react";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
 } from "@/components/ui/dialog";

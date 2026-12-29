@@ -1,4 +1,4 @@
-import { readFile, stat } from "fs/promises";
+import { stat } from "fs/promises";
 import { prisma } from "@/lib/prisma";
 
 const LOG_DIR = "/var/log/nginx";

@@ -43,7 +43,7 @@ export function ProxiesClient() {
 
   // Stream state
   const [streamItems, setStreamItems] = useState<StreamHost[]>([]);
-  const [streamLoading, setStreamLoading] = useState(true);
+  const [, setStreamLoading] = useState(true);
   const [streamDialogOpen, setStreamDialogOpen] = useState(false);
   const [editStream, setEditStream] = useState<StreamHost | null>(null);
 

@@ -3,7 +3,7 @@ import { requireSession } from "@/lib/auth";
 import {
   generateSecret, buildOtpauthUri, generateQrSvg, enableTotp, disableTotp,
 } from "@/server/services/totp.service";
-import { ok, unauthorized, badRequest, fromError } from "@/lib/api-response";
+import { ok, badRequest, fromError } from "@/lib/api-response";
 import { prisma } from "@/lib/prisma";
 
 export const dynamic = "force-dynamic";

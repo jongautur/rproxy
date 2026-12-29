@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback } from "react";
 import {
   Server, Cpu, HardDrive, MemoryStick, Activity, RefreshCw,
-  CheckCircle2, XCircle, Loader2, Play, Square, RotateCcw,
+  CheckCircle2, XCircle, Loader2, RotateCcw,
   Clock, Zap,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
