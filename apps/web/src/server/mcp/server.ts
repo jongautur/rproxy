@@ -4,7 +4,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import {
   proxyHostSchema, redirectHostSchema, certificateSchema, apiRouteSchema,
-  streamHostSchema, streamHostPatchSchema, checkSelfLoopPorts,
+  streamHostSchema, streamHostPatchSchema, checkSelfLoopPorts, checkUpstreamConfig, mergeUpstreamFields,
 } from "@/lib/validation";
 import { createProxy, updateProxy, toggleProxy } from "@/server/services/proxy.service";
 import { createRedirect, updateRedirect, toggleRedirect } from "@/server/services/redirect.service";
@@ -104,6 +104,7 @@ export function buildMcpServer(principal: McpPrincipal, clientIp: string): McpSe
       },
       select: {
         id: true, domain: true, forwardScheme: true, forwardHost: true, forwardPort: true,
+        extraUpstreams: true, lbMethod: true, backupHost: true, backupPort: true, offlinePage: true,
         sslEnabled: true, forceHttps: true, enabled: true, status: true, certificateId: true, accessListId: true,
       },
       orderBy: { domain: "asc" },
@@ -227,6 +228,8 @@ export function buildMcpServer(principal: McpPrincipal, clientIp: string): McpSe
     log("create_proxy_host");
     const loopError = checkSelfLoopPorts([data.listenPort, data.httpsPort]);
     if (loopError) return fail(loopError);
+    const upstreamError = checkUpstreamConfig(data);
+    if (upstreamError) return fail(upstreamError);
     if (await prisma.proxyHost.findUnique({ where: { domain: data.domain } })) {
       return fail("A proxy for this domain already exists");
     }
@@ -240,9 +243,12 @@ export function buildMcpServer(principal: McpPrincipal, clientIp: string): McpSe
     annotations: { ...WRITE, idempotentHint: true },
   }, async ({ id, ...data }) => guarded(async () => {
     log("update_proxy_host");
-    if (!(await prisma.proxyHost.findUnique({ where: { id }, select: { id: true } }))) return fail("Proxy host not found");
+    const stored = await prisma.proxyHost.findUnique({ where: { id } });
+    if (!stored) return fail("Proxy host not found");
     const loopError = checkSelfLoopPorts([data.listenPort, data.httpsPort]);
     if (loopError) return fail(loopError);
+    const upstreamError = checkUpstreamConfig(mergeUpstreamFields(stored, data));
+    if (upstreamError) return fail(upstreamError);
     const { proxy, deploy } = await updateProxy(id, data, userId);
     return deployed({ proxy }, deploy);
   }));

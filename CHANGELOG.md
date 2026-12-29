@@ -5,6 +5,8 @@ All notable changes to rproxy are documented here.
 ## [Unreleased]
 
 ### Added
+- **Load balancing** for proxy hosts: add up to 15 further backend nodes, each with a weight, and pick round robin, least connections or IP hash (sticky). A failing node is skipped for 15s and the request is retried on another node. Health checks probe every node. Also available through the MCP `create_proxy_host`/`update_proxy_host` tools. See [docs/01-proxy-hosts.md](docs/01-proxy-hosts.md).
+- **Offline page** per proxy host: when no node or backup answers, nginx serves a built-in "temporarily unavailable" page (503) instead of 502 Bad Gateway. A real-nginx test checks spreading, failover, the offline page and recovery.
 - **MCP server** at `/api/mcp` (Streamable HTTP) so AI agents on other machines can list and create/update proxy hosts, redirects, streams, certificates and API Gateway routes. Authenticated by per-user `rpm_` bearer tokens (read or write, optional expiry, revocable) managed under Settings → MCP. Writes go through the existing services and nginx deploy transaction; nothing can be deleted over MCP. See [docs/11-mcp-server.md](docs/11-mcp-server.md).
 - **Structured JSON access log** — every generated server block (proxy, static, API Gateway, default server) now also writes `/var/log/nginx/rproxy-json-access.log` in the `rproxy_json` format, one JSON object per request, ready for Fluent Bit/Vector/etc. Never contains query strings (`$uri`, referer cut at `?`). The format lives in `scripts/nginx/rproxy-json-log.conf`, installed to `/etc/nginx/conf.d/` by `setup.sh` — **existing installs must re-run `setup.sh` as root before updating**, or host deploys fail `nginx -t`.
 

@@ -56,18 +56,39 @@ export async function probeProxy(proxy: ProxyHost): Promise<ProbeResult> {
     return probeHttp(tls ? https : http, "127.0.0.1", tls ? proxy.httpsPort : proxy.listenPort, start, proxy.domain);
   }
 
-  // gRPC: TCP connectivity check (no HTTP semantics)
-  if (scheme === "grpc" || scheme === "grpcs") {
-    return probeTcp(proxy.forwardHost, proxy.forwardPort, start);
-  }
+  const probeNode = (host: string, port: number): Promise<ProbeResult> => {
+    const nodeStart = Date.now();
+    // gRPC: TCP connectivity check (no HTTP semantics)
+    if (scheme === "grpc" || scheme === "grpcs") return probeTcp(host, port, nodeStart);
+    // HTTPS: rejectUnauthorized disabled so self-signed backend certs don't count as DOWN
+    if (scheme === "https") return probeHttp(https, host, port, nodeStart, proxy.domain);
+    return probeHttp(http, host, port, nodeStart, proxy.domain);
+  };
 
-  // HTTPS: rejectUnauthorized disabled so self-signed backend certs don't count as DOWN
-  if (scheme === "https") {
-    return probeHttp(https, proxy.forwardHost, proxy.forwardPort, start, proxy.domain);
-  }
+  const extra = Array.isArray(proxy.extraUpstreams)
+    ? (proxy.extraUpstreams as { host?: unknown; port?: unknown }[])
+        .filter((n): n is { host: string; port: number } => typeof n?.host === "string" && typeof n?.port === "number")
+    : [];
+  if (extra.length === 0) return probeNode(proxy.forwardHost, proxy.forwardPort);
 
-  // HTTP
-  return probeHttp(http, proxy.forwardHost, proxy.forwardPort, start, proxy.domain);
+  // Load-balanced: the site is UP while any node answers. Nodes that are
+  // down are named in `error`, so a lost node still shows up in the UI.
+  const nodes = [{ host: proxy.forwardHost, port: proxy.forwardPort }, ...extra];
+  const results = await Promise.all(nodes.map((n) => probeNode(n.host, n.port)));
+  const up = results.filter((r) => r.status === "UP");
+  const down = nodes
+    .map((n, i) => ({ n, r: results[i]! }))
+    .filter(({ r }) => r.status === "DOWN")
+    .map(({ n, r }) => `${n.host}:${n.port} (${r.error ?? `HTTP ${r.statusCode}`})`);
+  if (up.length === 0) {
+    return { status: "DOWN", responseTime: Date.now() - start, error: `All nodes down: ${down.join(", ")}` };
+  }
+  return {
+    status: "UP",
+    statusCode: up[0]!.statusCode,
+    responseTime: Math.round(up.reduce((sum, r) => sum + (r.responseTime ?? 0), 0) / up.length),
+    ...(down.length > 0 && { error: `${down.length} of ${nodes.length} nodes down: ${down.join(", ")}` }),
+  };
 }
 
 // Keeps at most 50 rows per host. A single windowed DELETE across the whole
