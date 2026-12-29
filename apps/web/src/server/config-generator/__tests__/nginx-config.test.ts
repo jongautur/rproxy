@@ -290,6 +290,50 @@ describe("offline page", () => {
   });
 });
 
+describe("proxy_next_upstream on hosts with failover", () => {
+  const DEFAULT_LINE = "proxy_next_upstream error timeout http_502 http_503;";
+  const setups: [string, Partial<ProxyHost>][] = [
+    ["a backup server", { backupHost: "10.0.0.6", backupPort: 8006 }],
+    ["extra upstreams", { extraUpstreams: [{ host: "10.0.0.7", port: 8080, weight: 1 }] }],
+  ];
+  const generate = (overrides: Partial<ProxyHost>) =>
+    generateNginxConfig({ proxy: makeProxy(overrides), certificate: null });
+  const directives = (config: string) => config.match(/^\s*proxy_next_upstream .*$/gm)?.map((l) => l.trim());
+
+  it.each(setups)("writes the default with %s", (_name, setup) => {
+    expect(directives(generate(setup))).toEqual([DEFAULT_LINE]);
+  });
+
+  it.each(setups)("lets a custom location setting replace it with %s", (_name, setup) => {
+    const config = generate({ ...setup, customLocations: "proxy_next_upstream error timeout;" });
+    expect(directives(config)).toEqual(["proxy_next_upstream error timeout;"]);
+  });
+
+  it("keeps the default when the setting is commented out or in a nested location", () => {
+    const config = generate({
+      backupHost: "10.0.0.6", backupPort: 8006,
+      customLocations: "# proxy_next_upstream off;\nlocation /nested/ {\n  proxy_next_upstream off;\n}",
+    });
+    expect(directives(config)).toEqual([DEFAULT_LINE, "proxy_next_upstream off;"]);
+  });
+});
+
+describe("grpc_next_upstream on hosts with failover", () => {
+  const generate = (customLocations: string | null) => generateNginxConfig({
+    proxy: makeProxy({ forwardScheme: "grpc", backupHost: "10.0.0.6", backupPort: 8006, customLocations }),
+    certificate: null,
+  });
+  const directives = (config: string) => config.match(/^\s*grpc_next_upstream .*$/gm)?.map((l) => l.trim());
+
+  it("writes the default", () => {
+    expect(directives(generate(null))).toEqual(["grpc_next_upstream error timeout http_502 http_503;"]);
+  });
+
+  it("lets a custom location setting replace it", () => {
+    expect(directives(generate("grpc_next_upstream error timeout;"))).toEqual(["grpc_next_upstream error timeout;"]);
+  });
+});
+
 it("overrides buffering and timeouts only in the matching location", () => {
   const proxy = makeProxy({ customLocations: `
     proxy_buffering on;
