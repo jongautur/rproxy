@@ -318,6 +318,22 @@ describe("proxy_next_upstream on hosts with failover", () => {
   });
 });
 
+describe("grpc_next_upstream on hosts with failover", () => {
+  const generate = (customLocations: string | null) => generateNginxConfig({
+    proxy: makeProxy({ forwardScheme: "grpc", backupHost: "10.0.0.6", backupPort: 8006, customLocations }),
+    certificate: null,
+  });
+  const directives = (config: string) => config.match(/^\s*grpc_next_upstream .*$/gm)?.map((l) => l.trim());
+
+  it("writes the default", () => {
+    expect(directives(generate(null))).toEqual(["grpc_next_upstream error timeout http_502 http_503;"]);
+  });
+
+  it("lets a custom location setting replace it", () => {
+    expect(directives(generate("grpc_next_upstream error timeout;"))).toEqual(["grpc_next_upstream error timeout;"]);
+  });
+});
+
 it("overrides buffering and timeouts only in the matching location", () => {
   const proxy = makeProxy({ customLocations: `
     proxy_buffering on;

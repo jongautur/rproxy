@@ -386,6 +386,21 @@ export function generateNginxConfig(opts: GeneratorOptions): string {
 
   const isGrpc = forwardScheme === "grpc" || forwardScheme === "grpcs";
 
+  // Nginx rejects repeated buffering, timeout and retry settings in one location.
+  // Validation confines nested location braces to their own line boundaries.
+  const overrides = new Set<string>();
+  let depth = 0;
+  for (const raw of (proxy.customLocations ?? "").split("\n")) {
+    const line = raw.trim();
+    if (!line || line.startsWith("#")) continue;
+    if (line.includes("{")) depth++;
+    else if (line === "}") depth--;
+    else if (depth === 0) overrides.add(line.split(/\s+/, 1)[0]!);
+  }
+  const locationDefault = (name: string, value: string) => {
+    if (!overrides.has(name)) lines.push(`        ${name} ${value};`);
+  };
+
   if (isStatic) {
     lines.push(proxy.staticRevision
       ? `        try_files $uri $uri/ ${proxy.spaFallback ? "/index.html" : "=404"};`
@@ -398,7 +413,7 @@ export function generateNginxConfig(opts: GeneratorOptions): string {
     lines.push(`        grpc_set_header X-Forwarded-Proto $scheme;`);
     if (hasFailover) {
       lines.push(`        grpc_connect_timeout 3s;`);
-      lines.push(`        grpc_next_upstream error timeout http_502 http_503;`);
+      locationDefault("grpc_next_upstream", "error timeout http_502 http_503");
     }
     if (forwardScheme === "grpcs") {
       lines.push(``);
@@ -429,20 +444,6 @@ export function generateNginxConfig(opts: GeneratorOptions): string {
     lines.push(`        proxy_set_header X-Forwarded-Host $host;`);
     lines.push(`        proxy_set_header X-Forwarded-Port $server_port;`);
     lines.push(``);
-    // Nginx rejects repeated buffering and timeout settings in one location.
-    // Validation confines nested location braces to their own line boundaries.
-    const overrides = new Set<string>();
-    let depth = 0;
-    for (const raw of (proxy.customLocations ?? "").split("\n")) {
-      const line = raw.trim();
-      if (!line || line.startsWith("#")) continue;
-      if (line.includes("{")) depth++;
-      else if (line === "}") depth--;
-      else if (depth === 0) overrides.add(line.split(/\s+/, 1)[0]!);
-    }
-    const locationDefault = (name: string, value: string) => {
-      if (!overrides.has(name)) lines.push(`        ${name} ${value};`);
-    };
     locationDefault("proxy_buffering", "off");
     locationDefault("proxy_request_buffering", "off");
     // Fail over quickly when another node or a backup is available.
