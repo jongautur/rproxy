@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { requireSession, requireAdmin } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { proxyHostSchema, checkSelfLoopPorts, checkUpstreamConfig, mergeUpstreamFields } from "@/lib/validation";
-import { updateProxy, deleteProxy, toggleProxy } from "@/server/services/proxy.service";
+import { updateProxy, deleteProxy } from "@/server/services/proxy.service";
 import { ok, badRequest, notFound, fromError } from "@/lib/api-response";
 
 interface RouteParams {

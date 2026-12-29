@@ -1,4 +1,4 @@
-import { Globe, CheckCircle2, XCircle, Lock, AlertTriangle, AlertCircle } from "lucide-react";
+import { Globe, CheckCircle2, Lock, AlertTriangle } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 

@@ -48,6 +48,11 @@ interface HomeAssistantConfig {
   notificationService?: string;
 }
 
+// Event bodies carry domains, hostnames and backend error text.
+function escapeHtml(value: string): string {
+  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
 async function sendEmail(config: EmailConfig, event: NotificationEvent): Promise<void> {
   const transport = nodemailer.createTransport({
     host: config.host,
@@ -61,7 +66,7 @@ async function sendEmail(config: EmailConfig, event: NotificationEvent): Promise
     to: config.to,
     subject: `[rproxy] ${event.title}`,
     text: event.body,
-    html: `<p>${event.body.replace(/\n/g, "<br>")}</p>`,
+    html: `<p>${escapeHtml(event.body).replace(/\n/g, "<br>")}</p>`,
   });
 }
 

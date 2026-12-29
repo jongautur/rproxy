@@ -14,6 +14,12 @@ All notable changes to rproxy are documented here.
 
 - **Local DNS (Technitium)**: Settings → Local DNS can create LAN A records for proxy hosts alongside Cloudflare's public records, on create, on rename and via "Sync existing hosts". The API token is encrypted at rest and never returned by the settings or export APIs. See [docs/08-notifications-cloudflare-ddns.md](docs/08-notifications-cloudflare-ddns.md).
 
+### Security
+- **Next.js 15.5.19 → 15.5.31**, which fixes critical unauthenticated RCE advisories in the image optimizer (SVG/AVIF) plus SSRF, DoS and cache-poisoning advisories. The image optimizer is now also turned off (`images.unoptimized`), since the app only shows small local logos.
+- nodemailer 9 → 10 (address-parser and SMTP DoS / recipient-confusion advisories; the only breaking change is Node ≥ 20), MCP SDK 1.32.3, in-range updates of every other dependency, and an override that lifts Next's pinned postcss to 8.5.x. Dev: vitest 2 → 4 with vite 7. `pnpm audit`: 95 advisories → 1.
+- Notification emails now HTML-escape the event text.
+- Still open: zod 3 has a high advisory (memory exhaustion on oversized constrained collections), reachable only by authenticated callers. zod 4 is not a drop-in: it applies `.default()` values inside `.partial()`, so every PATCH schema would silently reset defaulted fields. That needs its own migration.
+
 ### Fixed
 - **nginx now reuses its connections to backends** (`keepalive` in each proxy host's `upstream`). Before, every request opened a new one, and at about 470 requests a second to one backend the server ran out of local ports and answered 502. Hosts with WebSocket support no longer send `Connection: close` with ordinary requests. Takes effect for a host the next time it is deployed. API Gateway routes are not changed.
 - Hosts with per-domain access logging turned off logged **nothing**, not even to the shared `all-access.log` (and the Logs page / traffic stats never saw them), and the default server never logged either. The generator emitted `access_log off;` next to the shared `access_log` lines, and in nginx `off` cancels every `access_log` on the same level. It now simply omits the per-domain line.
